@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Pilo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/pilo_bg</item>
+        <item name="android:statusBarColor">@color/pilo_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
