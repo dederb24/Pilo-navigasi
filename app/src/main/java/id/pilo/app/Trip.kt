@@ -14,7 +14,10 @@ data class Trip(
     val eco: Boolean,
     val startedAt: Long,
     var earlyFired: Boolean = false,
-    var finalFired: Boolean = false
+    var finalFired: Boolean = false,
+    val originLat: Double = Double.NaN,
+    val originLon: Double = Double.NaN,
+    val originName: String = ""
 ) {
     fun save(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -30,6 +33,9 @@ data class Trip(
             .putLong("startedAt", startedAt)
             .putBoolean("earlyFired", earlyFired)
             .putBoolean("finalFired", finalFired)
+            .putString("oLat", originLat.toString())
+            .putString("oLon", originLon.toString())
+            .putString("oName", originName)
             .apply()
     }
 
@@ -58,7 +64,10 @@ data class Trip(
                     eco = p.getBoolean("eco", true),
                     startedAt = p.getLong("startedAt", System.currentTimeMillis()),
                     earlyFired = p.getBoolean("earlyFired", false),
-                    finalFired = p.getBoolean("finalFired", false)
+                    finalFired = p.getBoolean("finalFired", false),
+                    originLat = (p.getString("oLat", "NaN") ?: "NaN").toDouble(),
+                    originLon = (p.getString("oLon", "NaN") ?: "NaN").toDouble(),
+                    originName = p.getString("oName", "") ?: ""
                 )
             } catch (e: Exception) {
                 null

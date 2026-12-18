@@ -178,6 +178,12 @@ class TripService : Service(), LocationListener {
         } catch (e: Exception) {
         }
 
+        if (lastDist < 0 && !t.originLat.isNaN()) {
+            // Belum ada lokasi GPS: pakai titik awal pilihan pengguna untuk jarak sementara.
+            lastDist = Geo.distanceMeters(t.originLat, t.originLon, t.lat, t.lon)
+            TripState.distanceM = lastDist
+        }
+
         requestUpdates(intervalFor(lastDist))
         updateNotification(true)
     }

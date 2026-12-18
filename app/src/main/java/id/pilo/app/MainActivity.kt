@@ -42,8 +42,10 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
 import java.io.File
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Calendar
 import kotlin.math.max
@@ -59,6 +61,17 @@ class MainActivity : Activity() {
     private var destLat = Double.NaN
     private var destLon = Double.NaN
     private var destName = ""
+    private var originLat = Double.NaN
+    private var originLon = Double.NaN
+    private var originName = ""
+    private var originMarker: Marker? = null
+    private var routeLine: Polyline? = null
+    private var targetMode = 0 // 0 = mengatur tujuan, 1 = mengatur titik awal
+    private lateinit var tvOrigin: TextView
+    private lateinit var btnModeDest: android.widget.Button
+    private lateinit var btnModeOrigin: android.widget.Button
+
+    private data class Place(val name: String, val lat: Double, val lon: Double)
 
     private lateinit var setupView: LinearLayout
     private lateinit var tripView: LinearLayout
@@ -102,6 +115,13 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         if (hasLocation()) centerOnMe()
         Updater.check(this, false)
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
     }
 
     override fun onResume() {
@@ -177,6 +197,22 @@ class MainActivity : Activity() {
         searchRow.addView(btnSearch, LinearLayout.LayoutParams(WRAP, dp(52)).apply { leftMargin = dp(8) })
         setupView.addView(searchRow, lp(top = 18))
 
+        // Pilihan: yang sedang diatur lewat pencarian atau ketukan peta
+        val modeRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        btnModeDest = Ui.button(this, "Atur tujuan", Ui.BLACK, Ui.LIME).apply {
+            minimumHeight = dp(44)
+            textSize = 14f
+            setOnClickListener { setMode(0) }
+        }
+        btnModeOrigin = Ui.button(this, "Atur titik awal", Ui.GREY, Ui.BLACK).apply {
+            minimumHeight = dp(44)
+            textSize = 14f
+            setOnClickListener { setMode(1) }
+        }
+        modeRow.addView(btnModeDest, LinearLayout.LayoutParams(0, dp(44), 1f))
+        modeRow.addView(btnModeOrigin, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
+        setupView.addView(modeRow, lp(top = 12))
+
         // Peta
         val mapCard = FrameLayout(this).apply {
             background = Ui.round(Ui.BLACK, 28, this@MainActivity)
@@ -216,6 +252,17 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         setupView.addView(tvDest, lp(top = 12))
+
+        tvOrigin = Ui.text(this, "Titik awal: lokasi saya (GPS)", 14f, Ui.BLACK, true).apply {
+            background = Ui.round(Ui.GREY, 20, this@MainActivity)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener { if (!originLat.isNaN()) clearOrigin() }
+        }
+        setupView.addView(tvOrigin, lp(top = 8))
+        setupView.addView(
+            Ui.text(this, "Ketuk kotak titik awal untuk mengembalikannya ke lokasi GPS.", 12f, Ui.MUTED),
+            lp(top = 4)
+        )
 
         // Kartu alarm
         val alarmCard = LinearLayout(this).apply {
@@ -258,6 +305,10 @@ class MainActivity : Activity() {
 
         val footer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         footer.addView(Ui.text(this, "Pilo " + BuildConfig.VERSION_NAME, 12f, Ui.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f))
+        footer.addView(Ui.text(this, "Kunci Google", 13f, Ui.BLACK, true).apply {
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener { showKeyDialog() }
+        })
         footer.addView(Ui.text(this, "Periksa pembaruan", 13f, Ui.BLACK, true).apply {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { Updater.check(this@MainActivity, true) }
@@ -355,7 +406,8 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ tujuan
 
     private fun pickPoint(p: GeoPoint) {
-        setDest(p.latitude, p.longitude, "Titik di peta", false)
+        val mode = targetMode
+        setByMode(mode, p.latitude, p.longitude, "Titik di peta", false)
         Thread {
             val body = Http.get(
                 "https://nominatim.openstreetmap.org/reverse?format=json&zoom=17&lat=${p.latitude}&lon=${p.longitude}"
@@ -364,9 +416,12 @@ class MainActivity : Activity() {
                 val name = shortName(JSONObject(body).optString("display_name"))
                 if (name.isNotBlank()) {
                     runOnUiThread {
-                        if (destLat == p.latitude && destLon == p.longitude) {
-                            setDest(p.latitude, p.longitude, name, false)
+                        val same = if (mode == 0) {
+                            destLat == p.latitude && destLon == p.longitude
+                        } else {
+                            originLat == p.latitude && originLon == p.longitude
                         }
+                        if (same) setByMode(mode, p.latitude, p.longitude, name, false)
                     }
                 }
             } catch (e: Exception) {
@@ -380,28 +435,277 @@ class MainActivity : Activity() {
         destLat = lat
         destLon = lon
         destName = name
-        marker?.let { map.overlays.remove(it) }
-        val m = Marker(map).apply {
-            position = GeoPoint(lat, lon)
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            title = name
-        }
-        marker = m
-        map.overlays.add(m)
-        map.invalidate()
-        tvDest.text = "Tujuan: $name"
+        redrawOverlays()
         if (animate) {
             map.controller.setZoom(14.0)
             map.controller.animateTo(GeoPoint(lat, lon))
         }
     }
 
+    private fun setOrigin(lat: Double, lon: Double, name: String, animate: Boolean) {
+        originLat = lat
+        originLon = lon
+        originName = name
+        redrawOverlays()
+        if (animate) {
+            map.controller.setZoom(14.0)
+            map.controller.animateTo(GeoPoint(lat, lon))
+        }
+    }
+
+    private fun clearOrigin() {
+        originLat = Double.NaN
+        originLon = Double.NaN
+        originName = ""
+        redrawOverlays()
+        Toast.makeText(this, "Titik awal kembali ke lokasi GPS", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setByMode(mode: Int, lat: Double, lon: Double, name: String, animate: Boolean) {
+        if (mode == 0) setDest(lat, lon, name, animate) else setOrigin(lat, lon, name, animate)
+    }
+
+    /** Dipakai oleh hasil pencarian dan lokasi yang dibagikan: mengisi tujuan atau titik awal sesuai pilihan. */
+    private fun applyPlace(name: String, lat: Double, lon: Double) {
+        setByMode(targetMode, lat, lon, name, true)
+    }
+
+    private fun setMode(mode: Int) {
+        targetMode = mode
+        val on = Ui.round(Ui.BLACK, 30, this)
+        val off = Ui.round(Ui.GREY, 30, this)
+        btnModeDest.background = if (mode == 0) on else off
+        btnModeDest.setTextColor(if (mode == 0) Ui.LIME else Ui.BLACK)
+        btnModeOrigin.background = if (mode == 1) on else off
+        btnModeOrigin.setTextColor(if (mode == 1) Ui.LIME else Ui.BLACK)
+        etSearch.hint = if (mode == 0) "Cari tujuan: stasiun, halte, alamat" else "Cari titik awal: stasiun, halte, alamat"
+    }
+
+    private fun redrawOverlays() {
+        marker?.let { map.overlays.remove(it) }
+        originMarker?.let { map.overlays.remove(it) }
+        routeLine?.let { map.overlays.remove(it) }
+        marker = null
+        originMarker = null
+        routeLine = null
+
+        val hasO = !originLat.isNaN()
+        val hasD = !destLat.isNaN()
+
+        if (hasO && hasD) {
+            val line = Polyline().apply {
+                setPoints(listOf(GeoPoint(originLat, originLon), GeoPoint(destLat, destLon)))
+                outlinePaint.color = Ui.LIME
+                outlinePaint.strokeWidth = 7f
+            }
+            routeLine = line
+            map.overlays.add(line)
+        }
+        if (hasO) {
+            val m = Marker(map).apply {
+                position = GeoPoint(originLat, originLon)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                title = "Titik awal: $originName"
+            }
+            originMarker = m
+            map.overlays.add(m)
+        }
+        if (hasD) {
+            val m = Marker(map).apply {
+                position = GeoPoint(destLat, destLon)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                title = "Tujuan: $destName"
+            }
+            marker = m
+            map.overlays.add(m)
+        }
+        map.invalidate()
+
+        tvDest.text = if (hasD) {
+            "Tujuan: $destName" + if (hasO) {
+                "\nJarak lurus dari titik awal: " +
+                    Geo.fmtDistance(Geo.distanceMeters(originLat, originLon, destLat, destLon))
+            } else ""
+        } else {
+            "Ketuk peta atau cari untuk memilih tujuan"
+        }
+        tvOrigin.text = if (hasO) "Titik awal: $originName" else "Titik awal: lokasi saya (GPS)"
+    }
+
+    // ------------------------------------------------------------------ lokasi dari Google Maps
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        val text = i.getStringExtra(Intent.EXTRA_TEXT)
+        if (!text.isNullOrBlank()) handleShared(text)
+    }
+
+    /** Lokasi yang dibagikan dari aplikasi Google Maps (tautan, tanpa kunci API). */
+    private fun handleShared(text: String) {
+        val m = Regex("https?://\\S+").find(text)
+        if (m == null) {
+            Toast.makeText(this, "Tidak ada tautan lokasi pada teks yang dibagikan", Toast.LENGTH_LONG).show()
+            return
+        }
+        val link = m.value
+        val firstLine = text.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("http") } ?: ""
+        Toast.makeText(this, "Membaca lokasi dari Google Maps...", Toast.LENGTH_SHORT).show()
+        Thread {
+            val finalLink = Http.finalUrl(link) ?: link
+            val ll = parseLatLon(finalLink) ?: parseLatLon(link)
+            var name = firstLine
+            if (name.isEmpty()) {
+                Regex("/maps/place/([^/]+)/").find(finalLink)?.let {
+                    name = try {
+                        URLDecoder.decode(it.groupValues[1], "UTF-8")
+                    } catch (e: Exception) {
+                        ""
+                    }
+                }
+            }
+            runOnUiThread {
+                if (ll == null) {
+                    Toast.makeText(
+                        this,
+                        "Koordinat tidak terbaca dari tautan ini. Coba bagikan lokasi lain atau ketuk peta.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    applyPlace(if (name.isEmpty()) "Lokasi dari Google Maps" else shortName(name), ll.first, ll.second)
+                }
+            }
+        }.start()
+    }
+
+    private fun parseLatLon(url: String): Pair<Double, Double>? {
+        val patterns = listOf(
+            "!3d(-?\\d+\\.\\d+)!4d(-?\\d+\\.\\d+)",
+            "@(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)",
+            "[?&](?:q|ll|query|destination)=(-?\\d+\\.\\d+)(?:,|%2C)(-?\\d+\\.\\d+)"
+        )
+        for (p in patterns) {
+            val r = Regex(p).find(url) ?: continue
+            val lat = r.groupValues[1].toDoubleOrNull()
+            val lon = r.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null) return Pair(lat, lon)
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------------ pencarian Google Places
+
+    private fun showKeyDialog() {
+        val prefs = getSharedPreferences("pilo_ui", Context.MODE_PRIVATE)
+        val et = EditText(this).apply {
+            setText(prefs.getString("gkey", "") ?: "")
+            hint = "Kunci API Google (Places API New)"
+            setSingleLine(true)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Pencarian Google Maps")
+            .setMessage(
+                "Tempel kunci API Google agar pencarian memakai Google Maps. " +
+                    "Kosongkan untuk memakai OpenStreetMap yang gratis.\n\n" +
+                    "Tanpa kunci pun Anda bisa mencari di aplikasi Google Maps, lalu Bagikan > Pilo."
+            )
+            .setView(et)
+            .setPositiveButton("Simpan") { _, _ ->
+                prefs.edit().putString("gkey", et.text.toString().trim()).apply()
+                Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun searchGoogle(q: String, key: String, biasLat: Double, biasLon: Double): List<Place>? {
+        val body = JSONObject()
+            .put("textQuery", q)
+            .put("languageCode", "id")
+            .put("regionCode", "ID")
+            .put("maxResultCount", 8)
+            .put(
+                "locationBias",
+                JSONObject().put(
+                    "circle",
+                    JSONObject()
+                        .put("center", JSONObject().put("latitude", biasLat).put("longitude", biasLon))
+                        .put("radius", 50000.0)
+                )
+            )
+            .toString()
+        val resp = Http.post(
+            "https://places.googleapis.com/v1/places:searchText",
+            body,
+            mapOf(
+                "X-Goog-Api-Key" to key,
+                "X-Goog-FieldMask" to "places.displayName,places.formattedAddress,places.location"
+            )
+        ) ?: return null
+        return try {
+            val arr = JSONObject(resp).optJSONArray("places") ?: return emptyList()
+            val out = ArrayList<Place>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val loc = o.optJSONObject("location") ?: continue
+                val dn = o.optJSONObject("displayName")?.optString("text") ?: ""
+                val addr = o.optString("formattedAddress")
+                out.add(Place("$dn, $addr", loc.getDouble("latitude"), loc.getDouble("longitude")))
+            }
+            out
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun doSearch() {
+        val q = etSearch.text.toString().trim()
+        if (q.isEmpty()) return
+        val key = (getSharedPreferences("pilo_ui", Context.MODE_PRIVATE).getString("gkey", "") ?: "").trim()
+        if (key.isEmpty()) {
+            searchOsm()
+            return
+        }
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(etSearch.windowToken, 0)
+        Toast.makeText(this, "Mencari di Google Maps...", Toast.LENGTH_SHORT).show()
+        val c = map.mapCenter
+        val lat = c.latitude
+        val lon = c.longitude
+        Thread {
+            val places = searchGoogle(q, key, lat, lon)
+            runOnUiThread {
+                when {
+                    places == null -> {
+                        Toast.makeText(
+                            this,
+                            "Pencarian Google gagal (periksa kunci dan penagihan). Memakai OpenStreetMap.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        searchOsm()
+                    }
+                    places.isEmpty() ->
+                        Toast.makeText(this, "Tidak ditemukan. Coba kata lain atau ketuk peta.", Toast.LENGTH_LONG).show()
+                    else ->
+                        AlertDialog.Builder(this)
+                            .setTitle("Pilih lokasi")
+                            .setItems(places.map { it.name }.toTypedArray()) { _, which ->
+                                val p = places[which]
+                                applyPlace(shortName(p.name), p.lat, p.lon)
+                            }
+                            .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun searchOsm() {
         val q = etSearch.text.toString().trim()
         if (q.isEmpty()) return
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(etSearch.windowToken, 0)
-        Toast.makeText(this, "Mencari...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Mencari di OpenStreetMap...", Toast.LENGTH_SHORT).show()
         Thread {
             val body = Http.get(
                 "https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=id&q=" +
@@ -430,7 +734,7 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this)
                         .setTitle("Pilih tujuan")
                         .setItems(names.toTypedArray()) { _, which ->
-                            setDest(lats[which], lons[which], shortName(names[which]), true)
+                            applyPlace(shortName(names[which]), lats[which], lons[which])
                         }
                         .show()
                 } catch (e: Exception) {
@@ -500,7 +804,10 @@ class MainActivity : Activity() {
             finalKm = finalKm,
             finalMin = finalMin,
             eco = swEco.isChecked,
-            startedAt = System.currentTimeMillis()
+            startedAt = System.currentTimeMillis(),
+            originLat = originLat,
+            originLon = originLon,
+            originName = originName
         )
         TripService.start(this, trip)
         askExtras()

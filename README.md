@@ -30,6 +30,19 @@ Aplikasi Android untuk penumpang kereta dan bus. Pilih tujuan, lalu tidur. Pilo 
 4. Tekan **Mulai perjalanan**. Izinkan pengecualian baterai bila diminta.
 5. Matikan layar dan tidur. Alarm berbunyi di jalur suara alarm, tetap keras walau HP silent.
 
+## Mencari lokasi dengan Google Maps
+
+Ada dua cara, pilih salah satu atau keduanya:
+
+1. **Bagikan dari aplikasi Google Maps (tanpa kunci, tanpa biaya).** Cari tempat di Google Maps, tekan **Bagikan**, pilih **Pilo**. Lokasi langsung masuk sebagai tujuan atau titik awal, sesuai tombol yang sedang aktif.
+2. **Pencarian Google di dalam Pilo (butuh kunci API).** Di Google Cloud Console buat proyek, aktifkan **Places API (New)**, buat API key, lalu batasi key hanya untuk Places API. Google meminta akun penagihan, tetapi ada kuota gratis bulanan. Tempel key di Pilo lewat tombol **Kunci Google** di bagian bawah layar. Key tersimpan hanya di HP, tidak masuk repo.
+
+Tanpa kunci, pencarian memakai OpenStreetMap (gratis). Jika pencarian Google gagal, Pilo otomatis beralih ke OpenStreetMap.
+
+## Titik awal
+
+Tombol **Atur tujuan** dan **Atur titik awal** menentukan apa yang diisi oleh pencarian, ketukan peta, atau lokasi yang dibagikan. Bila titik awal dipilih, peta menampilkan garis dan jarak lurus ke tujuan. Bila tidak dipilih, titik awal adalah lokasi GPS Anda saat ini. Alarm tetap dihitung dari posisi GPS yang sebenarnya.
+
 ## Mode hemat baterai
 
 1. 10 menit pertama: GPS aktif untuk mengukur kecepatan mendekati tujuan.
