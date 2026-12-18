@@ -1,0 +1,90 @@
+name: Ekstrak zip dan build Pilo
+
+# Cara pakai: unggah file .zip proyek ke akar repo. Workflow ini akan
+# mengekstraknya, menghapus zip, lalu membangun APK dan menerbitkannya di Releases.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "*.zip"
+      - ".github/workflows/extract-and-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Ekstrak zip (jika ada)
+        run: |
+          set -e
+          ZIP=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ]; then
+            echo "Mengekstrak $ZIP"
+            rm -rf /tmp/x && mkdir /tmp/x
+            unzip -q "$ZIP" -d /tmp/x
+            SRC=/tmp/x
+            # Jika zip berisi satu folder teratas, pakai isi folder itu
+            if [ "$(ls -A /tmp/x | wc -l)" = "1" ] && [ -d "/tmp/x/$(ls -A /tmp/x)" ]; then
+              SRC="/tmp/x/$(ls -A /tmp/x)"
+            fi
+            # Folder .github tidak boleh ditimpa oleh workflow (batasan GitHub)
+            rm -rf "$SRC/.github"
+            rm -f "$SRC"/WORKFLOW-*.txt
+            cp -a "$SRC"/. .
+            git rm -q -f "$ZIP"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git diff --cached --quiet || git commit -m "Ekstrak proyek Pilo dari zip"
+            git push
+          else
+            echo "Tidak ada file zip, memakai isi repo apa adanya."
+          fi
+          if [ ! -f settings.gradle.kts ]; then
+            echo "::error::settings.gradle.kts tidak ditemukan. Pastikan zip berisi proyek Pilo."
+            exit 1
+          fi
+
+      - name: Pasang Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Pasang Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Pasang Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK rilis
+        run: >
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          -Ppilo.versionCode=${{ github.run_number }}
+          -Ppilo.repo=${{ github.repository }}
+
+      - name: Siapkan file APK
+        run: cp app/build/outputs/apk/release/app-release.apk Pilo.apk
+
+      - name: Simpan sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pilo-apk
+          path: Pilo.apk
+
+      - name: Terbitkan Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Pilo v${{ github.run_number }}
+          body: "APK Pilo build nomor ${{ github.run_number }}. Pasang langsung di atas versi lama, tanpa uninstall."
+          files: Pilo.apk
+          make_latest: true
